@@ -67,10 +67,12 @@
       (when (shiftf (slot-value mirror 'on-frame) nil)
         (widgets:frame-mouse-event frame event))
       (cond ((zerop change) (pointer 'pointer-motion-event))
+            ;; PS/2 encodes positive (down) ticks in bit 3 and negative
+            ;; (up) ticks in bit 4. Silex applies the scroll quantum.
             ((logbitp 3 pressed)
-             (pointer 'pointer-scroll-event :button +pointer-wheel-up+ :delta-y 2))
+             (pointer 'pointer-scroll-event :button +pointer-wheel-down+ :delta-y 1))
             ((logbitp 4 pressed)
-             (pointer 'pointer-scroll-event :button +pointer-wheel-down+ :delta-y -2))
+             (pointer 'pointer-scroll-event :button +pointer-wheel-up+ :delta-y -1))
             ((plusp (clim-buttons change))
              (pointer (if (zerop (clim-buttons pressed))
                           'pointer-button-release-event

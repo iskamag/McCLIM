@@ -28,11 +28,16 @@
       (let ((i 0))
         (declare (type fixnum i))
         #+x86-64
-        (loop while (<= (+ i 4) columns) do
-          (setf (mezzano.simd.x86-64:u32.4-aref dst (the fixnum (+ di i)))
-                (mezzano.simd.x86-64:por
-                 mask (mezzano.simd.x86-64:u32.4-aref src (the fixnum (+ si i)))))
-          (incf i 4))
+        (macrolet ((copy-four (offset)
+                     `(setf (mezzano.simd.x86-64:u32.4-aref dst (the fixnum (+ di i ,offset)))
+                            (mezzano.simd.x86-64:por
+                             mask (mezzano.simd.x86-64:u32.4-aref src (the fixnum (+ si i ,offset)))))))
+          (loop while (<= (+ i 16) columns) do
+            (copy-four 0) (copy-four 4) (copy-four 8) (copy-four 12)
+            (incf i 16))
+          (loop while (<= (+ i 4) columns) do
+            (copy-four 0)
+            (incf i 4)))
         (loop while (< i columns) do
           (setf (aref dst (the fixnum (+ di i)))
                 (logior #xff000000 (aref src (the fixnum (+ si i)))))

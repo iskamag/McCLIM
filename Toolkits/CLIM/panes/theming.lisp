@@ -298,6 +298,27 @@
                  (draw-pieces imiddle-points inner-points +black+ +black+)))))))))
 
   (defun draw-bordered-rectangle* (medium x1 y1 x2 y2 &rest options)
+    ;; Axis-aligned bevels have integer thickness. Assign the corner
+    ;; pixels to horizontal spans instead of blending two diagonal edges.
+    #+mezzano
+    (let ((style (getf options :style :inset))
+          (width (getf options :border-width 2)))
+      (when (and (typep medium 'pane)
+                 (or (and (member style '(:inset :outset)) (eql width 1))
+                     (and (member style '(:ridge :groove)) (eql width 2)))
+                 (> (- x2 x1) (* 2 width)) (> (- y2 y1) (* 2 width))
+                 (translation-transformation-p (sheet-device-transformation medium)))
+        (let ((upper *3d-light-color*) (lower *3d-dark-color*))
+          (when (member style '(:inset :groove))
+            (rotatef upper lower))
+          (dotimes (i width)
+            (let ((l (+ x1 i)) (r (- x2 i)) (top (+ y1 i)) (b (- y2 i)))
+              (draw-rectangle* medium l top r (1+ top) :ink upper)
+              (draw-rectangle* medium l (1+ top) (1+ l) (1- b) :ink upper)
+              (draw-rectangle* medium (1- r) (1+ top) r (1- b) :ink lower)
+              (draw-rectangle* medium l (1- b) r b :ink lower))
+            (rotatef upper lower))
+          (return-from draw-bordered-rectangle* nil))))
     (apply #'draw-bordered-polygon
            medium
            (polygon-points (make-rectangle* x1 y1 x2 y2))
