@@ -10,3 +10,8 @@
                (:file "mirror")
                (:file "medium")
                (:file "events")))
+
+(defsystem "mcclim-mezzano/tests"
+  :description "Interactive native renderer verification and benchmarks"
+  :depends-on ("mcclim-mezzano")
+  :components ((:file "benchmark") (:file "render-tests")))
