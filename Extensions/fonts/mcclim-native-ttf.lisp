@@ -80,6 +80,14 @@
   (:method ((font truetype-font))
     (font-family-port (font-face-family (font-face font)))))
 
+(defun vertical-metric (loader name default)
+  ;; Some zpb-ttf implementations (including Mezzano's GPOS fork) have
+  ;; horizontal metrics only. Center an em square for vertical layout.
+  (let ((slot (find-symbol name :zpb-ttf)))
+    (if (and slot (slot-exists-p loader slot) (slot-boundp loader slot))
+        (slot-value loader slot)
+        default)))
+
 (defmethod initialize-instance :after
     ((font truetype-font) &key dpi &allow-other-keys)
   (with-slots (face size ascent descent vascent vdescent font-loader) font
@@ -89,8 +97,8 @@
            (units->pixels (/ (* size dpi-factor) em->units)))
       (setf ascent       (+ (* units->pixels (zpb-ttf:ascender loader)))
             descent      (- (* units->pixels (zpb-ttf:descender loader)))
-            vascent      (+ (* units->pixels (slot-value loader 'zpb-ttf:vascender)))
-            vdescent     (- (* units->pixels (slot-value loader 'zpb-ttf:vdescender)))
+            vascent      (+ (* units->pixels (vertical-metric loader "VASCENDER" (/ em->units 2))))
+            vdescent     (- (* units->pixels (vertical-metric loader "VDESCENDER" (/ em->units -2))))
             (slot-value font 'units->pixels) units->pixels))
     (pushnew font (all-fonts face))))
 
@@ -257,7 +265,11 @@
                                                   (aref array (1- height) i)
                                                   (logior #x40 (aref array (1- height) i)))))
         (let* ((hx (climi::round-coordinate (* scale (zpb-ttf:advance-width glyph))))
-               (vy (climi::round-coordinate (* scale (zpb-ttf:advance-height glyph))))
+               (advance-height (find-symbol "ADVANCE-HEIGHT" :zpb-ttf))
+               (vy (climi::round-coordinate
+                    (* scale (if (and advance-height (fboundp advance-height))
+                                 (funcall advance-height glyph)
+                                 (zpb-ttf:units/em font-loader)))))
                (cx (climi::round-coordinate (/ hx 2.0)))
                (kr (climi::round-coordinate
                     (ecase direction

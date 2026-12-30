@@ -15,6 +15,9 @@
 ;;; This path may be used by clime:port-all-font-familes by the
 ;;; port-specific implementation to list "system" fonts.
 (defparameter *truetype-font-path*
+  #+mezzano
+  (uiop:pathname-directory-pathname (cl-dejavu:font-pathname "DejaVuSans.ttf"))
+  #-mezzano
   (or (find-if #'uiop:directory-exists-p
                '(#p"/usr/share/fonts/truetype/ttf-dejavu/"
                  #p"/usr/share/fonts/truetype/dejavu/"

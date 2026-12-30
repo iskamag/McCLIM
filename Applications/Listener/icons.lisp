@@ -35,7 +35,8 @@
 (defmacro deficon (var pathname)
   `(eval-when (:load-toplevel :execute)
      (defparameter ,var (make-pattern-from-bitmap-file
-                         ,(merge-pathnames pathname *icon-path*)
+                         ,(merge-pathnames (uiop:parse-unix-namestring pathname :defaults *icon-path*)
+                                           *icon-path*)
                          :format :xpm))))
 
 (defvar *icon-cache* (make-hash-table  :test #'equal))
@@ -45,14 +46,14 @@
   (or (gethash filename *icon-cache*)
       (setf (gethash filename *icon-cache*)
             (make-pattern-from-bitmap-file
-             (merge-pathnames (parse-namestring filename)
+             (merge-pathnames (uiop:parse-unix-namestring filename :defaults *icon-path*)
                               *icon-path*)
              :format :xpm))))
 
 ;; Don't particularly need these any more..
-(deficon *folder-icon*   #P"folder.xpm")
-(deficon *document-icon* #P"document.xpm")
-(deficon *object-icon*   #P"simple-object.xpm")
+(deficon *folder-icon*   "folder.xpm")
+(deficon *document-icon* "document.xpm")
+(deficon *object-icon*   "simple-object.xpm")
 
 ;; Icon functions
 
@@ -66,13 +67,8 @@
       (stream-increment-cursor-position stream (+ (pattern-width pattern) extra-spacing) 0))))
 
 (defun precache-icons ()
-  (let ((pathnames (remove-if #'cl-fad:directory-pathname-p
-                              (cl-fad:list-directory
-                               (cl-fad:pathname-directory-pathname *icon-path*)))))
-    (dolist (pn pathnames)
-      (standard-icon (namestring (make-pathname :name (pathname-name pn)
-                                                :type (pathname-type pn)
-                                                :defaults *icon-path*))))))
+  (dolist (pn (directory (make-pathname :name :wild :type "xpm" :defaults *icon-path*)))
+    (standard-icon (file-namestring pn))))
 
 (eval-when (:load-toplevel :execute)
   (precache-icons))

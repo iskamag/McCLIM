@@ -134,7 +134,9 @@
 
 
 (defclass tls-table ()
-  ((table :initform (trivial-garbage:make-weak-hash-table
+  ((table :initform (#+mezzano cl:make-hash-table
+                     #-mezzano trivial-garbage:make-weak-hash-table
+                     #+mezzano :size #+mezzano 2
                      :test #'eq :weakness :key))
    (lock :initform (clim-sys:make-lock))))
 

@@ -101,7 +101,7 @@
     (return-from blend-image nil))
   (let ((max-x (+ dx width))
         (max-y (+ dy height)))
-    (cond ((eq src-array dst-array)
+    (cond ((not (eq src-array dst-array))
            #1=(%blend-image src-array dst-array sx sy dx dy max-x max-y))
           ((> sy dy) #1#)
           ((< sy dy) #2=(%blend-image* src-array dst-array sx sy dx dy max-x max-y))

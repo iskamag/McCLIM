@@ -69,9 +69,10 @@ interface management system."
 ;;; A system that loads the appropriate backend for the current platform.
 (defsystem "mcclim/looks"
   :depends-on ("clim-core"
-               "mcclim-clx"                                          #| truetype clx backend |#
-               (:feature :mcclim-ffi-freetype "mcclim-clx/freetype") #| adds freetype        |#
-               "mcclim-clx-fb"                                       #| experimental backend |#
+               #+mezzano "mcclim-mezzano"
+               #-mezzano "mcclim-clx"                                          #| truetype clx backend |#
+               #-mezzano (:feature :mcclim-ffi-freetype "mcclim-clx/freetype") #| adds freetype        |#
+               #-mezzano "mcclim-clx-fb"                                       #| experimental backend |#
                ;; null backend
                "mcclim-null"))
 

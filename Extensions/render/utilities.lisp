@@ -16,11 +16,11 @@ top-left. Useful when we iterate over the same array and mutate its state."
                 for ,dest-i fixnum from ,x1d below ,x2
                 do (progn ,@body)))
       `(loop
-          for ,src-j fixnum from (+ ,y1s (- ,y2 ,y1d)) downto ,y1s
-          for ,dest-j fixnum from ,y2 downto ,y1d
+          for ,src-j fixnum downfrom (1- (+ ,y1s (- ,y2 ,y1d))) downto ,y1s
+          for ,dest-j fixnum downfrom (1- ,y2) downto ,y1d
           do (loop
-                for ,src-i fixnum from (+ ,x1s (- ,x2 ,x1d)) above ,x1s
-                for ,dest-i fixnum from ,x2 above ,x1d
+                for ,src-i fixnum downfrom (1- (+ ,x1s (- ,x2 ,x1d))) downto ,x1s
+                for ,dest-i fixnum downfrom (1- ,x2) downto ,x1d
                 do (progn ,@body)))))
 
 (defmacro do-regions* (((src-j src-i x1 y1 x2 y2)) &body body)
@@ -254,7 +254,9 @@ top-left. Useful when we iterate over the same array and mutate its state."
 (defun %check-coords (src-array dst-array sx sy dx dy width height)
   (when (or (<= width 0) (<= height 0))
     (return-from %check-coords nil))
-  (unless (and (array-in-bounds-p src-array (1- (+ sy height)) (1- (+ sx width)))
+  (unless (and (array-in-bounds-p src-array sy sx)
+               (array-in-bounds-p dst-array dy dx)
+               (array-in-bounds-p src-array (1- (+ sy height)) (1- (+ sx width)))
                (array-in-bounds-p dst-array (1- (+ dy height)) (1- (+ dx width))))
     (error "mcclim-render operation: some coordinates are out of image bounds:~@
              src array ~s, P1 ~s, P2 ~s,~@

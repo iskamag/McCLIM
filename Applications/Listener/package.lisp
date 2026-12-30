@@ -7,8 +7,6 @@
 
 (in-package #:clim-listener)
 
-(eval-when (:load-toplevel)
-  (defparameter *icon-path* 
-    (merge-pathnames
-     #P"icons/"
-     (load-time-value (or #.*compile-file-pathname* *load-pathname*)))))
+(eval-when (:load-toplevel :execute)
+  (defparameter *icon-path*
+    (asdf:system-relative-pathname "clim-listener" "icons/")))

@@ -101,7 +101,7 @@
                                     (with-output-to-string (stream)
                                       (swank-backend::print-frame frame stream)))
                  :frame-no        frame-no
-                 :frame-variables (swank-backend::frame-locals frame-no))))
+                 :frame-variables (ignore-errors (swank-backend::frame-locals frame-no)))))
 
 ;;; CLIM stuff
 
@@ -425,15 +425,17 @@
   (let ((debugger-frame (make-application-frame 'clim-debugger)))
     (swank-backend::call-with-debugging-environment
      (lambda ()
-       (unwind-protect
-            (setf (the-condition debugger-frame)
-                  (make-debugger-info
-                   condition (compute-restarts) (compute-backtrace 0 nil)))
-         (run-frame-top-level debugger-frame)
-         (if-let ((restart (returned-restart debugger-frame)))
-           (let ((*debugger-hook* me-or-my-encapsulation))
-             (invoke-restart-interactively restart))
-           (abort)))))))
+       ;; Do not enter the UI with uninitialized condition information if
+       ;; the implementation's stack walker itself signals an error.
+       (setf (the-condition debugger-frame)
+             (make-debugger-info
+              condition (compute-restarts) (compute-backtrace 0 nil)))
+       (run-frame-top-level debugger-frame)
+       (if-let ((restart (returned-restart debugger-frame)))
+         (let ((*debugger-hook* me-or-my-encapsulation))
+           (invoke-restart-interactively restart))
+         (abort))))))
+
 
 (defvar *debugger-bindings*
   `((*debugger-hook*                      . #'debugger)
