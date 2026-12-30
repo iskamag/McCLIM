@@ -156,7 +156,7 @@
     (fresh-line stream)
     (format-graph-from-roots
      (list '(defun dcons (x) (cons x x))
-           '#1=(1 (2 . 4) 3 . #1#))
+           (alexandria:circular-list 1 (cons 2 4) 3))
      (lambda (node s)
        (if (consp node)
            (progn

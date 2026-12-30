@@ -133,7 +133,7 @@
   (princ (c2mop:generic-function-name object) stream))
 
 (define-presentation-method accept
-    ((type generic-function) stream (view textual-view) &key)
+    ((type generic-function) stream (view textual-view) &key &allow-other-keys)
   ;; generic-functions are a subclass of standard-object, so they can be
   ;; accepted as expressions!
   (let ((fn (accept 'expression
@@ -1657,7 +1657,7 @@ if you are interested in fixing this."))
   (princ (package-name object) stream))
 
 (define-presentation-method accept ((type package) stream (view textual-view)
-				    &key)
+				    &key &allow-other-keys)
   (multiple-value-bind
 	(object success)
       (completing-from-suggestions (stream)

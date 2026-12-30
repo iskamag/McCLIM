@@ -88,7 +88,7 @@
                             (mapcar 'asdf-operation-pretty-name eff-history)))))))
 
 (define-presentation-method accept ((type asdf-system) stream
-                                    (view textual-view) &key)
+                                    (view textual-view) &key &allow-other-keys)
   (multiple-value-bind (object success)
       (completing-from-suggestions (stream)
         (dolist (system (asdf-loaded-systems))
