@@ -326,6 +326,9 @@
                   ,@(and menu-bar-p       `(:menu-bar ',menu-bar))
                   ,@(and pdoc-bar-p       `(:pointer-documentation
                                             ,pointer-documentation))))
+               ;; Mezzano updates changed layouts at DEFCLASS time and lacks
+               ;; the explicit invalidation operation for compatible layouts.
+               #-mezzano
                (make-instances-obsolete (find-class ',name))
                (map-over-ports (lambda (p)
                                  (map-over-frames #'frame-name :port p))))

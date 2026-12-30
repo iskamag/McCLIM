@@ -109,7 +109,7 @@
       (wm:resize-event
        ;; Only acknowledge the most recent surface, not an earlier request.
        (when (eq (slot-value mirror 'mez-pixels)
-                 (gui:surface-pixels (wm:window-buffer (native-window mirror))))
+                 (gui:surface-pixels (wm::resize-new-fb event)))
          (setf (slot-value mirror 'last-x) nil)
          (values (client-configuration mirror)
                  (make-instance 'window-repaint-event :sheet sheet :region +everywhere+)))))))
@@ -142,11 +142,12 @@
             (when first (distribute-event port first))
             (when second (distribute-event port second))
             (when (or first second) (return t))))
-        (unless event
-          (let ((remaining (and deadline (/ (- deadline (get-internal-real-time))
-                                            internal-time-units-per-second))))
-            (when (and remaining (not (plusp remaining)))
-              (return (values nil :timeout)))
+        ;; A stream of stale window notifications must not starve a timeout.
+        (let ((remaining (and deadline (/ (- deadline (get-internal-real-time))
+                                          internal-time-units-per-second))))
+          (when (and remaining (not (plusp remaining)))
+            (return (values nil :timeout)))
+          (unless event
             ;; An arbitrary predicate has no waitable object. Poll it only
             ;; when supplied. Normal event threads sleep until mail arrives.
             (sync:wait-for-objects-with-timeout
