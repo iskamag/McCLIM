@@ -383,8 +383,12 @@ sequence.  The iteration is then \"stepped\" by the specified number."
       (apply fun (append args more))))
 
 (define-compiler-macro curry (fun &rest args)
-  `(lambda (&rest more)
-     (apply ,fun ,@args more)))
+  (let ((fn (gensym "FUN"))
+        (curries (loop repeat (length args) collect (gensym "CURRY"))))
+    `(let ((,fn (alexandria:ensure-function ,fun))
+           ,@(mapcar #'list curries args))
+       (lambda (&rest more)
+         (apply ,fn ,@curries more)))))
 
 (defun clamp (val min max)
   (max (min val max) min))
