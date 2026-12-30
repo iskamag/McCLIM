@@ -411,12 +411,15 @@ of resulting sequence are equal."
    (ttb-glyph-info :initform (make-hash-table :size 512))
    (btt-glyph-info :initform (make-hash-table :size 512))))
 
-(defun font-glyph-info (font code direction)
-  (ensure-gethash code (ecase direction
-                         (:left-to-right (slot-value font 'ltr-glyph-info))
-                         (:right-to-left (slot-value font 'rtl-glyph-info))
-                         (:top-to-bottom (slot-value font 'ttb-glyph-info))
-                         (:bottom-to-top (slot-value font 'btt-glyph-info)))
+(defun glyph-table (font direction)
+  (ecase direction
+    (:left-to-right (slot-value font 'ltr-glyph-info))
+    (:right-to-left (slot-value font 'rtl-glyph-info))
+    (:top-to-bottom (slot-value font 'ttb-glyph-info))
+    (:bottom-to-top (slot-value font 'btt-glyph-info))))
+
+(defun font-glyph-info (font code direction &optional (table (glyph-table font direction)))
+  (ensure-gethash code table
     (font-generate-glyph (font-port font) font code direction)))
 
 (defgeneric font-generate-glyph (port font code direction)
@@ -434,12 +437,15 @@ of resulting sequence are equal."
 
 (deftype index () `(integer 0 #.array-dimension-limit))
 
-(defun line-metrics (medium font string start end)
-  (let ((cursor-dx 0)
-        (cursor-dy 0)
-        (x1 0) (y1 0) (x2 0) (y2 0)
-        (xmin 0) (ymin 0) (xmax 0) (ymax 0))
-    (ecase (medium-line-direction medium)
+(defun line-metrics (medium font string start end &optional glyph-ids)
+  (let* ((direction (medium-line-direction medium))
+         (table (glyph-table font direction))
+         (index 0)
+         (cursor-dx 0)
+         (cursor-dy 0)
+         (x1 0) (y1 0) (x2 0) (y2 0)
+         (xmin 0) (ymin 0) (xmax 0) (ymax 0))
+    (ecase direction
       ((:left-to-right :right-to-left)
        (setf ymin (- (font-ascent font)))
        (setf ymax (+ (font-descent font))))
@@ -447,7 +453,12 @@ of resulting sequence are equal."
        (setf xmin (- (font-vdescent font)))
        (setf xmax (+ (font-vascent font)))))
     (labels ((process-code (code)
-               (let ((glyph (font-glyph-info font code (medium-line-direction medium))))
+               (let ((glyph (font-glyph-info font code direction table)))
+                 ;; The renderer needs these same glyphs. Fill its buffer
+                 ;; here to avoid another pass over the string and cache.
+                 (when glyph-ids
+                   (setf (aref glyph-ids index) (glyph-info-id glyph))
+                   (incf index))
                  ;; Minimal bounding box (stencil ops)
                  (minf x1 (+ cursor-dx (glyph-info-x1 glyph)))
                  (minf y1 (+ cursor-dy (glyph-info-y1 glyph)))
@@ -462,7 +473,7 @@ of resulting sequence are equal."
                  (incf cursor-dx (glyph-info-advance-dx glyph))
                  (incf cursor-dy (glyph-info-advance-dy glyph)))))
       (map-over-string-glyph-codes #'process-code string start end)
-      (ecase (medium-line-direction medium)
+      (ecase direction
         ((:left-to-right :right-to-left))
         ((:top-to-bottom :bottom-to-top)
          (rotatef xmin ymin)
@@ -479,14 +490,14 @@ of resulting sequence are equal."
                (incf idx))))
       (map-over-string-glyph-codes #'process string start end))))
 
-(defun font-prepare-glyphs (medium font string start end align-x align-y)
+(defun font-prepare-glyphs (medium font string start end align-x align-y &optional glyph-ids)
   (declare ;(optimize (speed 3))
            (type index start end)
            (type string string))
   (when (>= start end)
     (return-from font-prepare-glyphs (values 0 0 0 0 0 0)))
   (multiple-value-bind (cursor-dx cursor-dy xmin ymin xmax ymax x1 y1 x2 y2)
-      (line-metrics medium font string start end)
+      (line-metrics medium font string start end glyph-ids)
     (ecase (medium-line-direction medium)
       ((:left-to-right :right-to-left))
       ((:top-to-bottom :bottom-to-top)

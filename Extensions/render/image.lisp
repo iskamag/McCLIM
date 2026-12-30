@@ -58,13 +58,22 @@
   (let ((max-x (+ dx width))
         (max-y (+ dy height)))
     (declare (fixnum max-x max-y))
-    (cond ((not (eq src-array dst-array))
-           #1=(%copy-image src-array dst-array sx sy dx dy max-x max-y))
-          ((> sy dy) #1#)
-          ((< sy dy) #2=(%copy-image* src-array dst-array sx sy dx dy max-x max-y))
-          ((> sx dx) #1#)
-          ((< sx dx) #2#)
-          (t nil))
+    (cond
+      ;; The GUI blit walks rows forward. Move overlapping rows downwards
+      ;; from the bottom. Keep the directional loops for in-row overlaps.
+      #+mezzano
+      ((or (not (eq src-array dst-array)) (<= (+ sy height) dy)
+           (> sy dy) (>= (abs (- sx dx)) width))
+       (mezzano.gui::2d-array-bitblt height width src-array sy sx dst-array dy dx))
+      #+mezzano
+      ((< sy dy)
+       (loop for i downfrom (1- height) to 0
+             do (mezzano.gui::2d-array-bitblt 1 width src-array (+ sy i) sx
+                                              dst-array (+ dy i) dx)))
+      ((or (not (eq src-array dst-array)) (> sy dy) (and (= sy dy) (> sx dx)))
+       (%copy-image src-array dst-array sx sy dx dy max-x max-y))
+      ((or (< sy dy) (< sx dx))
+       (%copy-image* src-array dst-array sx sy dx dy max-x max-y)))
     (make-rectangle* dx dy max-x max-y)))
 
 (macrolet
@@ -115,9 +124,29 @@
     (declare (type argb-pixel-array src-array))
     (make-instance 'climi::%rgba-pattern :array (alexandria:copy-array src-array))))
 
+#+mezzano
+(defun uniform-pixel (design)
+  (loop while (indirect-ink-p design) do (setf design (indirect-ink-ink design)))
+  (when (typep design '(or color opacity climi::uniform-compositum))
+    (climi::%rgba-value design)))
+
+#+mezzano
+(defun fill-solid (pixels design x1 y1 x2 y2 clip replace-p)
+  (when-let ((rgba (uniform-pixel design)))
+    (when (or replace-p (= #xff (ldb (byte 8 24) rgba)))
+      (multiple-value-bind (l top r b remaining)
+          (clip-pixel-bounds pixels clip x1 y1 x2 y2)
+        (unless remaining
+          (cond ((or (>= l r) (>= top b)) +nowhere+)
+                (t (mezzano.gui::2d-array-bitset (- b top) (- r l) rgba pixels top l)
+                   (make-rectangle* l top r b))))))))
+
 (defun fill-image (image-array design x1 y1 x2 y2 clipping-region)
   (declare #-ccl (type argb-pixel-array image-array)
            (type design design))
+  #+mezzano
+  (when-let ((damage (fill-solid image-array design x1 y1 x2 y2 clipping-region nil)))
+    (return-from fill-image damage))
   (with-brushes (nil)
     (do-regions* ((dst-j dst-i x1 y1 x2 y2))
       (set-value dst-i dst-j))))
@@ -125,6 +154,9 @@
 (defun clear-image (image-array design x1 y1 x2 y2 clipping-region)
   (declare #-ccl (type argb-pixel-array image-array)
            (type design design))
+  #+mezzano
+  (when-let ((damage (fill-solid image-array design x1 y1 x2 y2 clipping-region t)))
+    (return-from clear-image damage))
   (with-brushes (nil)
     (do-regions* ((dst-j dst-i x1 y1 x2 y2))
       (src-value dst-i dst-j))))

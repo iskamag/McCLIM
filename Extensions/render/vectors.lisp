@@ -31,11 +31,32 @@
     (paths:stroke-path path (max 1 effective-thickness)
                        :joint joint-shape :caps cap-shape)))
 
+(defun clip-rectangle-set-draw-fn (region draw)
+  ;; The sweep visits integer pixels in increasing Y. Convert fractional
+  ;; edges once, keeping both endpoints inclusive as in ISUM-MEMBER.
+  ;; Adjacent bands may both contain a boundary pixel. Draw it only once.
+  (let ((rectangles nil))
+    (climi::map-over-bands-rectangles
+     (lambda (left top right bottom)
+       (push (list (ceiling top) (floor bottom) (ceiling left) (floor right))
+             rectangles))
+     (climi::standard-rectangle-set-bands region))
+    (setf rectangles (nreverse rectangles))
+    (lambda (x y alpha)
+      (loop while (and rectangles (> y (second (first rectangles))))
+            do (pop rectangles))
+      (loop for (top bottom left right) in rectangles
+            while (<= top y)
+            when (and (<= y bottom) (<= left x right))
+              return (funcall draw x y alpha)))))
+
 (defun aa-cells-sweep/rectangle (image-array design state clipping-region)
-  (let ((x1 0)
-        (y1 0)
-        (x2 (array-dimension image-array 1))
-        (y2 (array-dimension image-array 0)))
+  (let* ((x1 0) (y1 0)
+         (x2 (array-dimension image-array 1))
+         (y2 (array-dimension image-array 0))
+         (bands (when (typep clipping-region 'climi::standard-rectangle-set)
+                  clipping-region))
+         (clipping-region (unless bands clipping-region)))
     (with-brushes (alpha)
       (flet ((draw (x y alpha)
                (declare (type image-index x y)
@@ -43,7 +64,13 @@
                (setf alpha (min (abs alpha) 255))
                (set-value x y)))
         (declare (dynamic-extent #'draw))
-        (%aa-cells-sweep/rectangle state x1 y1 x2 y2 #'draw)))))
+        ;; The sweep knows the damage. WITH-BRUSHES would return the
+        ;; bounding rectangle of the entire image for each vector path.
+        (return-from aa-cells-sweep/rectangle
+          (%aa-cells-sweep/rectangle state x1 y1 x2 y2
+                                     (if bands
+                                         (clip-rectangle-set-draw-fn bands #'draw)
+                                         #'draw)))))))
 
 (defun aa-stroke-paths (medium image design paths line-style state transformation clip-region)
   (vectors::state-reset state)
@@ -95,6 +122,7 @@ be limited to a range by START (included) or/and END (excluded)."
         (incf cover (aa::cell-cover cell))
         (let ((alpha (aa::compute-alpha cover (aa::cell-area cell))))
           (unless (zerop alpha)
+            (maxf x-max (1+ x))
             (funcall function x y alpha)))
         (setf last-x x)))
     (values x-min x-max)))
@@ -114,13 +142,16 @@ non-empty region.)"
     (dolist (scanline scanlines)
       (let ((y (aa::scanline-y scanline)))
         (when (<= y1 y (1- y2))
-          (minf y-min y)
-          (maxf y-max y)
           (multiple-value-bind (xa xb)
               (%aa-scanline-sweep scanline function x1 x2)
-            (minf x-min xa)
-            (maxf x-max xb)))))
-    (make-rectangle* x-min y-min x-max y-max)))
+            (when (< xa xb)
+              (minf y-min y)
+              (maxf y-max (1+ y))
+              (minf x-min xa)
+              (maxf x-max xb))))))
+    (if (< x-min x-max)
+        (make-rectangle* x-min y-min x-max y-max)
+        +nowhere+)))
 
 (declaim (inline aa-line-f))
 (defun aa-line-f (state mxx mxy myx myy tx ty x1 y1 x2 y2)

@@ -210,6 +210,25 @@ top-left. Useful when we iterate over the same array and mutate its state."
         (expand-value type
           `(progn ,@body))))))
 
+(defun clip-pixel-bounds (pixels clip x1 y1 x2 y2)
+  ;; Return half-open array bounds and any clip still needing a pixel test.
+  ;; Fully covered rectangles round outwards. For partial intersections match
+  ;; REGION-CONTAINS-POSITION-P, including pixels on the far edge.
+  (let ((w (array-dimension pixels 1)) (h (array-dimension pixels 0)))
+    (setf x1 (max 0 x1) y1 (max 0 y1) x2 (min w x2) y2 (min h y2))
+    (cond ((or (eq clip +nowhere+) (>= x1 x2) (>= y1 y2))
+           (return-from clip-pixel-bounds (values 0 0 0 0 nil)))
+          ((or (null clip) (eq clip +everywhere+)) (setf clip nil))
+          ((rectanglep clip)
+           (with-bounding-rectangle* (l top r b) clip
+             (unless (and (<= l x1) (<= top y1) (>= r x2) (>= b y2))
+               (setf x1 (max x1 (ceiling l)) y1 (max y1 (ceiling top))
+                     x2 (min x2 (1+ (floor r))) y2 (min y2 (1+ (floor b))))))
+           (setf clip nil))
+          ((region-contains-region-p clip (make-rectangle* x1 y1 x2 y2))
+           (setf clip nil)))
+    (values (floor x1) (floor y1) (ceiling x2) (ceiling y2) clip)))
+
 ;;; Expects variables: IMAGE-ARRAY, DESIGN, CLIPPING-REGION, X1, Y1, X2, Y2
 (defmacro with-brushes ((mask) &body body)
   (let ((designs '(color opacity climi::uniform-compositum
@@ -217,36 +236,25 @@ top-left. Useful when we iterate over the same array and mutate its state."
     `(locally (declare (optimize (speed 3) (safety 0)))
        (loop while (indirect-ink-p design)
              do (setf design (indirect-ink-ink design)))
-       (let ((max-x (array-dimension image-array 1))
-             (max-y (array-dimension image-array 0)))
-         (clampf x1 0 max-x)
-         (clampf y1 0 max-y)
-         (clampf x2 0 max-x)
-         (clampf y2 0 max-y)
-         (when (typep design 'bounded-region)
-           (with-bounding-rectangle* (a b c d) design
-             (clampf x1 a max-x)
-             (clampf y1 b max-y)
-             (clampf x2 0 c)
-             (clampf y2 0 d))))
-       (when (region-contains-region-p clipping-region (make-rectangle* x1 y1 x2 y2))
-         (setf clipping-region nil))
-       (setf x1 (floor x1)
-             y1 (floor y1)
-             x2 (ceiling x2)
-             y2 (ceiling y2))
-       (locally
-           (declare (optimize (speed 3) (safety 0))
-                    (type image-index x1 y1 x2 y2)
-                    (type (or null region) clipping-region))
-         (typecase design
-           ,@(loop for type in designs
-                   collect `(,type (if (null clipping-region)
-                                       (with-brush (,type nil ,mask)
-                                         ,@body)
-                                       (with-brush (,type t ,mask)
-                                         ,@body)))))
-         (make-rectangle* x1 y1 x2 y2)))))
+       (when (typep design 'bounded-region)
+         (with-bounding-rectangle* (a b c d) design
+           (setf x1 (max x1 a) y1 (max y1 b) x2 (min x2 c) y2 (min y2 d))))
+       (multiple-value-setq (x1 y1 x2 y2 clipping-region)
+         (clip-pixel-bounds image-array clipping-region x1 y1 x2 y2))
+       (if (or (>= x1 x2) (>= y1 y2))
+           +nowhere+
+           (locally
+               (declare (optimize (speed 3) (safety 0))
+                        (type image-index x1 y1 x2 y2)
+                        (type (or null region) clipping-region))
+             (typecase design
+               ,@(loop for type in designs
+                       collect `(,type (if (null clipping-region)
+                                           (with-brush (,type nil ,mask)
+                                             ,@body)
+                                           (with-brush (,type t ,mask)
+                                             ,@body)))))
+             (make-rectangle* x1 y1 x2 y2))))))
 
 (declaim (inline %check-coords))
 ;;; Returns T for valid arguments, NIL for malformed width/height and signals an

@@ -63,12 +63,13 @@
 ;;; standard medium protocol
 
 (defmethod medium-clear-area ((medium render-medium-mixin) x1 y1 x2 y2)
-  (when-let* ((mirror (medium-drawable medium))
-              (image (image-mirror-image mirror)))
-    (clear-image (pattern-array image)
-                 (medium-background medium)
-                 x1 y1 x2 y2
-                 (medium-device-region medium))))
+  (when-let ((mirror (medium-drawable medium)))
+    (let ((background (medium-background medium))
+          (clip (medium-device-region medium)))
+      (with-image-locked (mirror)
+        (when-let ((image (image-mirror-image mirror)))
+          (%notify-image-updated
+           mirror (clear-image (pattern-array image) background x1 y1 x2 y2 clip)))))))
 
 (defmethod medium-draw-rectangle* ((medium render-medium-mixin) x1 y1 x2 y2 filled)
   (let ((transformation (medium-device-transformation medium)))
@@ -147,6 +148,102 @@
 (deftype index () `(integer 0 #.array-dimension-limit))
 (define-modify-macro roundf () climi::round-coordinate)
 
+#+mezzano
+(defparameter +octet-mult-table+
+  ;; Signed deltas keep exactly the rounding used by %LERP.
+  (let ((table (make-array (* 256 512) :element-type '(signed-byte 16)
+                                       :initial-element 0)))
+    (dotimes (a 256 table)
+      (loop for i from -255 to 255
+            do (setf (aref table (+ 256 (ash a 9) i))
+                     (* (signum i) (octet-mult a (abs i))))))))
+
+#+mezzano
+(defun blend-glyph-mask (pixels stride rgba x1 y1 x2 y2 mask gx gy mask-width)
+  ;; DRAW-GLYPH-RUN has clipped to both simple arrays. Walk their backing
+  ;; vectors to avoid multidimensional AREF dispatch in the inner loop.
+  (declare (optimize (speed 3) (safety 0) (debug 1))
+           (type argb-pixel-array pixels) (type stencil-array mask)
+           (type argb-pixel rgba)
+           (type fixnum stride x1 y1 x2 y2 gx gy mask-width))
+  (let ((dst (mezzano.internals::%complex-array-storage pixels))
+        (src (mezzano.internals::%complex-array-storage mask))
+        (di (+ (* y1 stride) x1))
+        (si (+ (* (- y1 gy) mask-width) (- x1 gx))))
+    (declare (type (simple-array (unsigned-byte 32) (*)) dst)
+             (type (simple-array (unsigned-byte 8) (*)) src)
+             (type fixnum si di))
+    (let ((fr (ldb (byte 8 16) rgba))
+          (fg (ldb (byte 8 8) rgba))
+          (fb (ldb (byte 8 0) rgba))
+          (fa (ldb (byte 8 24) rgba))
+          (table +octet-mult-table+))
+      (declare (type (simple-array (signed-byte 16) (*)) table)
+               (type fixnum fr fg fb fa))
+      (loop for y fixnum from y1 below y2 do
+        (loop for i fixnum below (- x2 x1)
+              for index fixnum = (+ di i)
+              for pixel fixnum = (aref dst index)
+              for coverage fixnum = (aref src (the fixnum (+ si i)))
+              for alpha fixnum = (if (= fa 255) coverage (octet-mult coverage fa))
+              do (let ((r (ldb (byte 8 16) pixel))
+                       (g (ldb (byte 8 8) pixel))
+                       (b (ldb (byte 8 0) pixel))
+                       (a (ldb (byte 8 24) pixel)))
+                   (declare (type fixnum r g b a))
+                   (cond ((zerop alpha))
+                         ((= alpha 255) (setf (aref dst index) rgba))
+                         ((/= a 255)
+                          (setf (aref dst index)
+                                (octet-blend-function* fr fg fb alpha r g b a)))
+                         (t
+                          ;; Same interpolation as %LERP, sharing the
+                          ;; alpha row of the signed multiplication table.
+                          (let ((base (+ 256 (ash alpha 9))))
+                            (declare (type fixnum base))
+                            (flet ((mix (bg ink)
+                                     (declare (type octet bg ink))
+                                     (+ bg (aref table
+                                                 (the fixnum (+ base (- ink bg)))))))
+                              (declare (inline mix))
+                              (setf (aref dst index)
+                                    (logior #xff000000
+                                            (the fixnum (ash (the octet (mix r fr)) 16))
+                                            (the fixnum (ash (the octet (mix g fg)) 8))
+                                            (the octet (mix b fb))))))))))
+        (incf di stride)
+        (incf si mask-width)))))
+
+#+mezzano
+(defun draw-glyph-run (target x y rgba clip direction font glyph-codes length)
+  ;; Clip to the actual storage while holding the image lock. The logical
+  ;; clip and the native surface may disagree during a resize.
+  (with-image-locked (target)
+    (when-let* ((image (image-mirror-image target))
+                (pixels (pattern-array image)))
+      (let ((stride (array-dimension pixels 1)))
+        (multiple-value-bind (left top right bottom)
+            (clip-pixel-bounds pixels clip 0 0 stride (array-dimension pixels 0))
+          (let ((min-x right) (min-y bottom) (max-x left) (max-y top))
+            (loop with table = (mcclim-truetype::glyph-table font direction)
+                  for i below length
+                  for info = (font-glyph-info font (aref glyph-codes i) direction table)
+                  for mask = (glyph-info-pixarray info)
+                  for gx = (- x (glyph-info-origin-x info))
+                  for gy = (- y (glyph-info-origin-y info))
+                  for w = (array-dimension mask 1)
+                  for h = (array-dimension mask 0)
+                  for x1 = (max left gx) for x2 = (min right (+ gx w))
+                  for y1 = (max top gy) for y2 = (min bottom (+ gy h))
+                  do (when (and (< x1 x2) (< y1 y2))
+                       (blend-glyph-mask pixels stride rgba x1 y1 x2 y2 mask gx gy w)
+                       (minf min-x x1) (minf min-y y1)
+                       (maxf max-x x2) (maxf max-y y2))
+                     (incf x (glyph-info-advance-dx info))
+                     (incf y (glyph-info-advance-dy info)))
+            (when (and (< min-x max-x) (< min-y max-y))
+              (%notify-image-updated target (make-rectangle* min-x min-y max-x max-y)))))))))
+
 (defun soft-render-composite-glyphs
     (target x y ink clip direction font glyph-codes length)
   (loop
@@ -169,6 +266,7 @@
                          medium x y transformation direction
                          xmin ymin xmax ymax)
   (declare (optimize (speed 3))
+           (ignore xmin ymin xmax ymax)
            (type index length))
   (when-let ((mirror (medium-drawable medium)))
     (let ((ink (medium-ink medium))
@@ -176,9 +274,14 @@
       (climi::with-transformed-position (transformation x y)
         (roundf x)
         (roundf y)
+        ;; Both paths record damage in device coordinates under the lock.
+        #+mezzano
+        (when (or (rectanglep clip) (eq clip +everywhere+))
+          (when-let ((rgba (uniform-pixel ink)))
+            (return-from draw-glyphs/fast
+              (draw-glyph-run mirror x y rgba clip direction font glyph-codes length))))
         (soft-render-composite-glyphs
-         mirror x y ink clip direction font glyph-codes length)))
-    (%notify-image-updated mirror (make-rectangle* xmin ymin xmax ymax))))
+         mirror x y ink clip direction font glyph-codes length)))))
 
 ;;; This is conceptually ~similar to what medium-xrender does.
 (defun draw-glyphs/ugly (font glyph-codes length
@@ -217,9 +320,8 @@
          (transformation (mcclim-truetype:text-transformation
                           medium x y toward-x toward-y
                           direction transform-glyphs)))
-    (fill-glyph-indexes medium font string start end glyph-ids)
     (multiple-value-bind (x y xmin ymin xmax ymax)
-        (font-prepare-glyphs medium font string start end align-x align-y)
+        (font-prepare-glyphs medium font string start end align-x align-y glyph-ids)
       (with-identity-transformation (medium)
         (if (translation-transformation-p transformation)
             (draw-glyphs/fast font glyph-ids (- end start)

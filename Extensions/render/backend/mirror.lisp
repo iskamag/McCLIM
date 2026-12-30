@@ -48,16 +48,32 @@
     new-image))
 
 (defun %notify-image-updated (mirror region)
-  (setf (image-dirty-region mirror)
-        (region-union (image-dirty-region mirror) region)))
+  ;; Repainting a pane usually starts by clearing it. Most subsequent
+  ;; strokes and labels are already covered by that first rectangle.
+  (let ((dirty (image-dirty-region mirror)))
+    (cond ((eq region +nowhere+) dirty)
+          ((eq dirty +nowhere+) (setf (image-dirty-region mirror) region))
+          ((and (rectanglep dirty) (rectanglep region)
+                (with-bounding-rectangle* (l top r b) dirty
+                  (with-bounding-rectangle* (x1 y1 x2 y2) region
+                    (and (<= l x1) (<= top y1) (>= r x2) (>= b y2)))))
+           dirty)
+          (t (setf (image-dirty-region mirror) (region-union dirty region))))))
 
-;;; XXX: this is used for scroll
-(defun %draw-image (target source x y width height to-x to-y)
+(defun %draw-image (target source sx sy width height dx dy)
+  ;; The source and destination may have resized since MEDIUM-COPY-AREA
+  ;; computed the clip. Intersect both arrays in a common coordinate space
+  ;; so that clipping the leading edge preserves the scroll displacement.
   (with-image-locked (target)
-    (let* ((src-image (image-mirror-image source))
-           (dst-image (image-mirror-image target))
-           (region (copy-image src-image x y width height dst-image to-x to-y)))
-      (%notify-image-updated target region))))
+    (when-let* ((src (image-mirror-image source))
+                (dst (image-mirror-image target)))
+      (let ((l (max 0 (- sx) (- dx))) (top (max 0 (- sy) (- dy)))
+            (r (min width (- (pattern-width src) sx) (- (pattern-width dst) dx)))
+            (b (min height (- (pattern-height src) sy) (- (pattern-height dst) dy))))
+        (when (and (< l r) (< top b))
+          (%notify-image-updated
+           target (copy-image src (+ sx l) (+ sy top) (- r l) (- b top)
+                              dst (+ dx l) (+ dy top))))))))
 
 (defun %fill-image-mask (mirror x1 y1 x2 y2 ink clip-region
                          stencil x-dest y-dest)
