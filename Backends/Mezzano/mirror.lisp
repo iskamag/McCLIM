@@ -115,7 +115,7 @@
   ;; PUT-MIRROR-GEOMETRY is the compositor acknowledgement. Its inherited
   ;; render method updates the image without sending another resize request.
   (with-bounding-rectangle* (x y :width w :height h) region
-    (let ((x (round x)) (y (round y)) (w (ceiling w)) (h (ceiling h))
+    (let ((x (round x)) (y (round y)) (w (max 1 (ceiling w))) (h (max 1 (ceiling h)))
           (mirror (sheet-direct-mirror sheet)))
       (with-port-locked (port)
         (when (and (typep mirror 'mezzano-mirror) (native-window mirror))
@@ -136,7 +136,11 @@
          (border (mezzano.gui.scale:scale-px (if managed 19 2))))
     (with-bounding-rectangle* (x y :width w :height h) (climi::sheet-mirror-geometry sheet)
       (multiple-value-bind (l r top b) (widgets:frame-size (make-instance 'widgets:frame :top border))
-        (let* ((w (max 1 (ceiling w))) (h (max 1 (ceiling h)))
+        (let* ((fb (sup:current-framebuffer))
+               (max-w (if managed (max 1 (- (sup:framebuffer-width fb) l r)) most-positive-fixnum))
+               (max-h (if managed (max 1 (- (sup:framebuffer-height fb) top b)) most-positive-fixnum))
+               (w (min max-w (max 1 (ceiling w))))
+               (h (min max-h (max 1 (ceiling h))))
                (window (wm:make-window (inbox port) (+ l w r) (+ top h b) :name title :kind kind))
                (surface (wm:window-buffer window))
                (pixels (gui:surface-pixels surface))
@@ -148,10 +152,14 @@
           (with-image-locked (mirror)
             (setf (slot-value mirror 'width) w (slot-value mirror 'height) h
                   (slot-value mirror 'dx) l (slot-value mirror 'dy) top
+                  (slot-value mirror 'last-x) nil (slot-value mirror 'last-y) nil
+                  (slot-value mirror 'on-frame) nil
                   (slot-value mirror 'mez-pixels) pixels
                   (native-window mirror) window (native-frame mirror) frame
                   (gethash window (windows port)) mirror)
-            (gui::2d-array-bitset h w #xffffffff pixels top l))
+            (gui::2d-array-bitset h w #xffffffff pixels top l)
+            (when (image-mirror-image mirror)
+              (setf (image-dirty-region mirror) (make-rectangle* 0 0 w h))))
           (unless (and managed (zerop x) (zerop y))
             (wm:move-window window (- (round x) l) (- (round y) top)))
           (widgets:draw-frame frame))))))
@@ -163,6 +171,8 @@
         (when window
           (remhash window (windows port))
           (setf (native-window mirror) nil (native-frame mirror) nil
+                (slot-value mirror 'last-x) nil (slot-value mirror 'last-y) nil
+                (slot-value mirror 'on-frame) nil
                 (slot-value mirror 'mez-pixels) nil)
           (wm:close-window window))))))
 
@@ -211,3 +221,25 @@
 
 (defmethod unshrink-mirror ((port mezzano-port) (sheet top-level-sheet-mixin))
   (enable-mirror port sheet))
+
+(defmethod set-sheet-pointer-cursor ((port mezzano-port) sheet cursor)
+  (let* ((mirror (sheet-mirror sheet))
+         (window (and (typep mirror 'mezzano-mirror) (native-window mirror))))
+    (when (and window (not (slot-value mirror 'on-frame)))
+      (wm:set-window-data
+       window :cursor
+       (case cursor
+         (:none :none)
+         ((:scroll-left :horizontal-scroll) :arrow-left)
+         (:scroll-right :arrow-right)
+         ((:scroll-up :vertical-scroll) :arrow-up)
+         (:scroll-down :arrow-down)
+         (otherwise :default))))))
+
+(defmethod port-grab-pointer ((port mezzano-port) pointer sheet &key multiple-window)
+  (declare (ignore pointer sheet multiple-window))
+  t)
+
+(defmethod port-ungrab-pointer ((port mezzano-port) pointer sheet)
+  (declare (ignore pointer sheet))
+  t)

@@ -224,6 +224,8 @@ top-left. Useful when we iterate over the same array and mutate its state."
              (unless (and (<= l x1) (<= top y1) (>= r x2) (>= b y2))
                (setf x1 (max x1 (ceiling l)) y1 (max y1 (ceiling top))
                      x2 (min x2 (1+ (floor r))) y2 (min y2 (1+ (floor b))))))
+           (when (or (>= x1 x2) (>= y1 y2))
+             (return-from clip-pixel-bounds (values 0 0 0 0 nil)))
            (setf clip nil))
           ((region-contains-region-p clip (make-rectangle* x1 y1 x2 y2))
            (setf clip nil)))

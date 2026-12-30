@@ -22,9 +22,17 @@
                                (:super +super-key+)
                                (otherwise 0)))))))
 
+(defun key-character (char)
+  ;; Mezzano encodes non-character PC keys (arrows, Home/End, F-keys) in
+  ;; #x104000+. Also leave Escape as a key-name-only gesture for CLIM menus.
+  (unless (or (eql char #\Escape)
+              (>= (char-code char) #x104000))
+    char))
+
 (defun key-name (char)
   (case char
     (#\Newline :return)
+    (#\Rubout :delete)
     (#\Left-Arrow :left)
     (#\Right-Arrow :right)
     (#\Down-Arrow :down)
@@ -33,7 +41,8 @@
      (or (climi::find-keysym-keyname (char-code (char-downcase char)))
          (intern (string-upcase (if (graphic-char-p char)
                                     (string char)
-                                    (char-name char)))
+                                    (or (char-name char)
+                                        (format nil "U~4,'0X" (char-code char)))))
                  :keyword)))))
 
 (defun client-configuration (mirror)
@@ -87,9 +96,11 @@
       (wm:key-event
        (let ((key (wm:key-key event)))
          (setf (modifiers port) (modifier-bits (wm:key-modifier-state event)))
-         (make-instance (if (wm:key-releasep event) 'key-release-event 'key-press-event)
-                        :sheet sheet :key-name (key-name key)
-                        :key-character key :modifier-state (modifiers port))))
+         (when key
+           (make-instance (if (wm:key-releasep event) 'key-release-event 'key-press-event)
+                          :sheet sheet :key-name (key-name key)
+                          :key-character (key-character key)
+                          :modifier-state (modifiers port)))))
       (wm:mouse-event
        (values (client-configuration mirror) (mouse-event port mirror event)))
       (wm:window-create-event
@@ -104,8 +115,8 @@
        (make-instance 'window-manager-delete-event :sheet sheet))
       (wm:resize-request-event
        (multiple-value-bind (l r top b) (widgets:frame-size (native-frame mirror))
-         (resize-client mirror (- (max 100 (wm:width event)) l r)
-                        (- (max 100 (wm:height event)) top b)
+         (resize-client mirror (max 1 (- (max 100 (wm:width event)) l r))
+                        (max 1 (- (max 100 (wm:height event)) top b))
                         (wm:resize-origin event)))
        nil)
       (wm:resize-event
